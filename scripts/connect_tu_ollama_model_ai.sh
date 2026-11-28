@@ -300,6 +300,8 @@ ok "versión de Ollama: ${VER:-desconocida}"
 AVAILABLE="$(models_of "$IP" || true)"
 if [ -z "$AVAILABLE" ]; then
   warn "Ollama no devolvió modelos. ¿Bajaste alguno?  ollama pull mimo-v2.6:9b-q4_K_M"
+  say "    ${DIM}Sin filtros (abliterated) para pentest: ollama pull maternion/mimo-v2.6-heretic:9b${NC}"
+  say "    ${DIM}Mejor redacción de informes: ollama pull huihui_ai/gemma-4-abliterated:12b${NC}"
 fi
 
 if [ -z "$MODEL" ]; then
@@ -332,9 +334,15 @@ EOF
   fi
 fi
 
-if [ -n "$AVAILABLE" ] && ! printf '%s\n' "$AVAILABLE" | grep -qx "$MODEL"; then
-  warn "«$MODEL» no aparece en /api/tags de ese Ollama (¿nombre exacto?)."
-  warn "la config se guarda igual: si después lo bajás, ya queda listo."
+if [ -n "$AVAILABLE" ]; then
+  # El modelo puede venir como lista: mimo,heretic,gemma (se registran todos)
+  printf '%s\n' "$MODEL" | tr ',' '\n' | while IFS= read -r _m; do
+    [ -z "$_m" ] && continue
+    if ! printf '%s\n' "$AVAILABLE" | grep -qx "$_m"; then
+      warn "«$_m» no aparece en /api/tags de ese Ollama (¿nombre exacto?)."
+      warn "la config se guarda igual: si después lo bajás, ya queda listo."
+    fi
+  done
 fi
 
 ok "modelo elegido: $MODEL"

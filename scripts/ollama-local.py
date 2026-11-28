@@ -66,6 +66,10 @@ def strip_jsonc(text):
 
 def pretty_name(model):
     low = model.lower()
+    if "heretic" in low or "abliterated" in low or "uncensored" in low:
+        return "%s (sin filtros, local)" % model
+    if "gemma" in low:
+        return "Gemma (local, sin coste)"
     if "mimo" in low:
         return "mimo (local, sin coste)"
     if "qwen3" in low:

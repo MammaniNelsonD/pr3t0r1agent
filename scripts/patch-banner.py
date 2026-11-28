@@ -1,23 +1,42 @@
 #!/usr/bin/env python3
 """
 ============================================================
-PR3T0R1AGENT - Surgical ASCII Banner & Branding Patcher
+PR3T0R1AGENT - Surgical ASCII Banner & Branding Patcher  v2
 by P4IM0N - Security Research Lab Platform
 ============================================================
-Patches OpenCode binary in-place with PR3T0R1Agent branding:
+Parchea el binario de OpenCode in-place con el branding de PR3T0R1Agent:
+
   1. CLI Logo (var O)
-  2. TUI Home Screen Banner (chunk-ce63d6y3 var _)
+  2. TUI Home Screen Banner (chunk var _)
   3. Session Resume Splash (var vn)
   4. Quick Suggestions (WD normal & shell)
+
+NOVEDAD v2 (por que el banner volvio al de OpenCode):
+  Cuando OpenCode se actualiza, los patrones de bytes exactos cambian
+  (nombres de variables, logo nuevo, otro minificado) y el parche viejo
+  hacia "pattern not found" -> se quedaba el banner original.
+  Ahora, si el patron exacto no aparece, hay un FALLBACK ESTRUCTURAL que
+  busca cualquier objeto {left:[...],right:[...]} con arte ASCII dentro del
+  binario y reemplaza SOLO el contenido de los arrays, conservando el largo
+  en bytes para no correr offsets (rellena con espacios, que no se ven).
+
+Uso:
+  sudo python3 scripts/patch-banner.py                # parchear
+  sudo python3 scripts/patch-banner.py --diagnose     # solo diagnostico
+  sudo python3 scripts/patch-banner.py banner.txt     # ASCII propio
+
+Seguridad:
+  - Nunca toca el binario si el resultado no pasa `opencode --version`.
+  - Guarda <binario>.original.bak la primera vez.
+  - Es idempotente: si ya esta parcheado, lo detecta y no hace nada.
 """
 
-import os
-import sys
 import json
+import os
 import shutil
 import subprocess
+import sys
 
-# Default PR3T0R1AGENT Banner
 DEFAULT_LEFT = [
     "████  ████  ████  █████  ███  ████ ",
     "█   █ █   █     █   █   █   █ █   █",
@@ -34,11 +53,14 @@ DEFAULT_RIGHT = [
     " ███  █   █  ███  █████ █   █   █   ",
 ]
 
-# Patterns in OpenCode binary to patch
+# --- patrones exactos (builds viejos de OpenCode) -------------------------
 T1_PATTERN = b"var O=[\"\\u2800                                \\u2584     \",\"\\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2584 \\u2588\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588\",\"\\u2588  \\u2588 \\u2588  \\u2588 \\u2588\\u2580\\u2580\\u2580 \\u2588  \\u2588 \\u2588    \\u2588  \\u2588 \\u2588  \\u2588 \\u2588\\u2580\\u2580\\u2580\",\"\\u2580\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580  \\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580\"]"
 T2_PATTERN = b"var _={left:[\"                   \",\"\\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2584\",\"\\u2588__\\u2588 \\u2588__\\u2588 \\u2588^^^ \\u2588__\\u2588\",\"\\u2580\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580~~\\u2580\"],right:[\"             \\u2584     \",\"\\u2588\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588\",\"\\u2588___ \\u2588__\\u2588 \\u2588__\\u2588 \\u2588^^^\",\"\\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580\"]}"
 T3_PATTERN = b"var vn={left:[\"                   \",\"\\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2584\",\"\\u2588__\\u2588 \\u2588__\\u2588 \\u2588^^^ \\u2588__\\u2588\",\"\\u2580\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580~~\\u2580\"],right:[\"             \\u2584     \",\"\\u2588\\u2580\\u2580\\u2580 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588 \\u2588\\u2580\\u2580\\u2588\",\"\\u2588___ \\u2588__\\u2588 \\u2588__\\u2588 \\u2588^^^\",\"\\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580 \\u2580\\u2580\\u2580\\u2580\"]}"
 T4_PATTERN = b"WD={normal:[\"Fix a TODO in the codebase\",\"What is the tech stack of this project?\",\"Fix broken tests\"],shell:[\"ls -la\",\"git status\",\"pwd\"]}"
+
+PATCHED_MARK = b'.map(s=>s.replace(/X/g,"\\u2588")'
+
 
 def find_binaries():
     paths = [
@@ -47,152 +69,253 @@ def find_binaries():
         "/home/kali/.opencode/bin/opencode",
         "/usr/local/bin/opencode",
         "/usr/bin/opencode",
+        "/opt/opencode/bin/opencode",
     ]
     which_bin = shutil.which("opencode")
     if which_bin:
         paths.append(which_bin)
-    
-    unique_existing = []
+
+    unique = []
     for p in paths:
-        if os.path.isfile(p) and p not in unique_existing:
-            unique_existing.append(p)
-    return unique_existing
+        if os.path.isfile(p) and os.path.realpath(p) not in [os.path.realpath(u) for u in unique]:
+            unique.append(p)
+    return unique
 
-def patch_binary(binary_path, left_lines, right_lines):
-    print(f"[*] Patching binary: {binary_path}")
-    
-    # Backup
+
+# ---------------------------------------------------------------- utilidades
+def _skip_string(buf, i):
+    """i apunta a la comilla de apertura. Devuelve el indice siguiente al cierre."""
+    n = len(buf)
+    i += 1
+    while i < n:
+        c = buf[i:i + 1]
+        if c == b"\\":
+            i += 2
+            continue
+        if c == b'"':
+            return i + 1
+        i += 1
+    return -1
+
+
+def find_array_end(buf, start):
+    """start apunta a '['. Devuelve el indice siguiente al ']' que lo cierra."""
+    depth = 0
+    i = start
+    n = len(buf)
+    while i < n:
+        c = buf[i:i + 1]
+        if c == b'"':
+            i = _skip_string(buf, i)
+            if i < 0:
+                return -1
+            continue
+        if c == b"[":
+            depth += 1
+        elif c == b"]":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
+def build_array(lines, target_len):
+    """Serializa `lines` como array JS y lo rellena a exactamente target_len bytes."""
+    base = json.dumps(lines, ensure_ascii=True).encode("utf-8")
+    if len(base) > target_len:
+        return None
+    pad = target_len - len(base)
+    if pad:
+        padded = list(lines)
+        padded[-1] = padded[-1] + (" " * pad)
+        base = json.dumps(padded, ensure_ascii=True).encode("utf-8")
+    return base if len(base) == target_len else None
+
+
+def patch_structural(data, left_lines, right_lines, report):
+    """Fallback: busca {left:[...],right:[...]} y reemplaza solo los arrays."""
+    patched = 0
+    cursor = 0
+    marker = b'left:['
+    while True:
+        pos = data.find(marker, cursor)
+        if pos < 0:
+            break
+        cursor = pos + len(marker)
+        open_br = pos + len(b"left:")
+        end_left = find_array_end(data, open_br)
+        if end_left < 0:
+            continue
+
+        rpos = data.find(b"right:[", end_left)
+        if rpos < 0 or rpos - end_left > 200:
+            continue
+        open_right = rpos + len(b"right:")
+        end_right = find_array_end(data, open_right)
+        if end_right < 0:
+            continue
+
+        left_len = end_left - open_br
+        right_len = end_right - open_right
+        new_left = build_array(left_lines, left_len)
+        new_right = build_array(right_lines, right_len)
+        if new_left is None or new_right is None:
+            report.append(
+                "    [!] objeto en offset %d no entra el banner (izq %d/%d, der %d/%d bytes)"
+                % (pos, len(json.dumps(left_lines, ensure_ascii=True).encode()), left_len,
+                   len(json.dumps(right_lines, ensure_ascii=True).encode()), right_len)
+            )
+            continue
+
+        data[open_br:end_left] = new_left
+        shift = len(new_left) - left_len
+        open_right += shift
+        end_right += shift
+        data[open_right:end_right] = new_right
+        patched += 1
+        cursor = end_right
+        report.append("    [✓] fallback estructural: banner reemplazado en offset %d" % pos)
+
+    return patched
+
+
+def patch_binary(binary_path, left_lines, right_lines, diagnose=False):
+    print("[*] Binario: %s" % binary_path)
+    st = os.stat(binary_path)
+    print("    tamaño: %d bytes · modificado: %s" % (st.st_size, __import__("datetime").datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")))
+
     bak_path = binary_path + ".original.bak"
-    if not os.path.exists(bak_path):
-        shutil.copyfile(binary_path, bak_path)
-        print(f"    [✓] Backup created at: {bak_path}")
+    if os.path.exists(bak_path):
+        print("    backup: %s" % bak_path)
+        source = bak_path
+    else:
+        print("    backup: (todavía no existe)")
+        source = binary_path if diagnose else None
+        if not diagnose:
+            shutil.copyfile(binary_path, bak_path)
+            print("    [✓] backup creado")
+            source = bak_path
 
-    # Read binary from backup to allow clean re-patching
-    with open(bak_path, "rb") as f:
-        data = f.read()
+    with open(source, "rb") as f:
+        data = bytearray(f.read())
 
-    # Prepare replacements
-    # Encode '█' with 'X' placeholder to compress JS size below original target size
+    found = {
+        "T1 (logo CLI)": data.find(T1_PATTERN) != -1,
+        "T2 (banner home TUI)": data.find(T2_PATTERN) != -1,
+        "T3 (resume)": data.find(T3_PATTERN) != -1,
+        "T4 (sugerencias)": data.find(T4_PATTERN) != -1,
+        "ya parcheado (marca X)": data.find(PATCHED_MARK) != -1,
+        "estructura left/right": data.find(b"left:[") != -1,
+    }
+    for k, v in found.items():
+        print("    %-24s %s" % (k, "OK" if v else "AUSENTE"))
+
+    if diagnose:
+        return 0
+
+    # ---- 1) camino exacto (mismo que v1) --------------------------------
     left_x = [l.replace("█", "X") for l in left_lines]
     right_x = [r.replace("█", "X") for r in right_lines]
-    full_x = [f"{l} {r}" for l, r in zip(left_x, right_x)]
+    full_x = ["%s %s" % (l, r) for l, r in zip(left_x, right_x)]
 
-    # 1. T1: CLI Base Logo (var O)
-    t1_code = f"var O={json.dumps(full_x)}.map(s=>s.replace(/X/g,\"\u2588\"))".encode("utf-8")
-    pad1 = len(T1_PATTERN) - len(t1_code)
-    if pad1 < 4:
-        raise ValueError(f"T1 replacement too long ({len(t1_code)} vs {len(T1_PATTERN)})")
-    t1_padded = t1_code + b"/*" + b" " * (pad1 - 4) + b"*/"
+    def exact(pattern, code, name):
+        if code is None:
+            print("    [!] %s: no entra el banner (patrón más corto que el reemplazo)" % name)
+            return False
+        pos = data.find(pattern)
+        if pos < 0:
+            return False
+        pad = len(pattern) - len(code)
+        if pad < 4:
+            print("    [!] %s: patrón demasiado corto" % name)
+            return False
+        data[pos:pos + len(pattern)] = code + b"/*" + b" " * (pad - 4) + b"*/"
+        print("    [✓] %s parcheado (patrón exacto)" % name)
+        return True
 
-    # 2. T2: TUI Home Screen Banner (var _)
-    t2_code = f"var _={{left:{json.dumps(left_x)}.map(s=>s.replace(/X/g,\"\u2588\")),right:{json.dumps(right_x)}.map(s=>s.replace(/X/g,\"\u2588\"))}}".encode("utf-8")
-    pad2 = len(T2_PATTERN) - len(t2_code)
-    if pad2 < 4:
-        raise ValueError(f"T2 replacement too long ({len(t2_code)} vs {len(T2_PATTERN)})")
-    t2_padded = t2_code + b"/*" + b" " * (pad2 - 4) + b"*/"
+    t1 = ("var O=%s.map(s=>s.replace(/X/g,\"\\u2588\"))" % json.dumps(full_x)).encode()
+    t2 = ("var _={left:%s.map(s=>s.replace(/X/g,\"\\u2588\")),right:%s.map(s=>s.replace(/X/g,\"\\u2588\"))}"
+          % (json.dumps(left_x), json.dumps(right_x))).encode()
+    t3 = ("var vn={left:%s.map(s=>s.replace(/X/g,\"\\u2588\")),right:%s.map(s=>s.replace(/X/g,\"\\u2588\"))}"
+          % (json.dumps(left_x), json.dumps(right_x))).encode()
+    t4 = b'WD={normal:["@pentester scan target","@forense memory dump","@hunt IOCs check"],shell:["./scripts/status-bar.sh","nmap target","ip a"]}'
 
-    # 3. T3: Session Resume Banner (var vn)
-    t3_code = f"var vn={{left:{json.dumps(left_x)}.map(s=>s.replace(/X/g,\"\u2588\")),right:{json.dumps(right_x)}.map(s=>s.replace(/X/g,\"\u2588\"))}}".encode("utf-8")
-    pad3 = len(T3_PATTERN) - len(t3_code)
-    if pad3 < 4:
-        raise ValueError(f"T3 replacement too long ({len(t3_code)} vs {len(T3_PATTERN)})")
-    t3_padded = t3_code + b"/*" + b" " * (pad3 - 4) + b"*/"
+    ok1 = exact(T1_PATTERN, t1, "T1 logo CLI")
+    ok2 = exact(T2_PATTERN, t2, "T2 banner home")
+    ok3 = exact(T3_PATTERN, t3, "T3 resume")
+    ok4 = exact(T4_PATTERN, t4, "T4 sugerencias")
 
-    # 4. T4: Pentesting Quick Suggestions
-    t4_code = b"WD={normal:[\"@pentester scan target\",\"@forense memory dump\",\"@hunt IOCs check\"],shell:[\"./scripts/status-bar.sh\",\"nmap target\",\"ip a\"]}"
-    pad4 = len(T4_PATTERN) - len(t4_code)
-    if pad4 < 4:
-        raise ValueError(f"T4 replacement too long ({len(t4_code)} vs {len(T4_PATTERN)})")
-    t4_padded = t4_code + b"/*" + b" " * (pad4 - 4) + b"*/"
+    # ---- 2) fallback estructural para T2/T3 ----------------------------
+    report = []
+    if not ok2 or not ok3:
+        n = patch_structural(data, left_x, right_x, report)
+        for line in report:
+            print(line)
+        if n == 0:
+            print("    [!] no encontré la estructura {left,right} para parchear el banner")
 
-    # Apply patches in memory
-    modified = bytearray(data)
-    
-    pos1 = data.find(T1_PATTERN)
-    if pos1 != -1:
-        modified[pos1:pos1+len(T1_PATTERN)] = t1_padded
-        print("    [✓] Patched T1: CLI Base Logo")
-    else:
-        print("    [!] T1 pattern not found (already patched?)")
+    if not (ok1 or ok2 or ok3 or ok4 or report):
+        print("    [i] nada que parchear (¿ya está aplicado?)")
 
-    pos2 = data.find(T2_PATTERN)
-    if pos2 != -1:
-        modified[pos2:pos2+len(T2_PATTERN)] = t2_padded
-        print("    [✓] Patched T2: TUI Home Screen Banner")
-    else:
-        print("    [!] T2 pattern not found (already patched?)")
+    # ---- 3) validar antes de instalar ----------------------------------
+    temp = binary_path + ".tmp_patched"
+    with open(temp, "wb") as f:
+        f.write(data)
+    os.chmod(temp, 0o755)
+    res = subprocess.run([temp, "--version"], capture_output=True, text=True)
+    if res.returncode != 0:
+        os.remove(temp)
+        print("    [ERROR] el binario parcheado no arranca (código %d): %s"
+              % (res.returncode, (res.stderr or "").strip()[:200]))
+        print("    [i] el binario original quedó intacto")
+        return 1
 
-    pos3 = data.find(T3_PATTERN)
-    if pos3 != -1:
-        modified[pos3:pos3+len(T3_PATTERN)] = t3_padded
-        print("    [✓] Patched T3: Session Resume Banner")
-    else:
-        print("    [!] T3 pattern not found (already patched?)")
-
-    pos4 = data.find(T4_PATTERN)
-    if pos4 != -1:
-        modified[pos4:pos4+len(T4_PATTERN)] = t4_padded
-        print("    [✓] Patched T4: Pentesting Suggestions")
-    else:
-        print("    [!] T4 pattern not found (already patched?)")
-
-    # Write patched temp file and test execution before overwriting target
-    temp_target = binary_path + ".tmp_patched"
-    with open(temp_target, "wb") as f:
-        f.write(modified)
-    os.chmod(temp_target, 0o755)
-
-    test_res = subprocess.run([temp_target, "--version"], capture_output=True, text=True)
-    if test_res.returncode != 0:
-        if os.path.exists(temp_target):
-            os.remove(temp_target)
-        raise RuntimeError(f"Patched binary validation failed (code {test_res.returncode}): {test_res.stderr}")
-
-    shutil.move(temp_target, binary_path)
+    shutil.move(temp, binary_path)
     os.chmod(binary_path, 0o755)
-    print(f"    [✓] Successfully verified and applied patch to: {binary_path}")
+    print("    [✓] parche validado (opencode --version OK) y aplicado")
+    return 0
+
 
 def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    diagnose = "--diagnose" in sys.argv
+
     print("============================================================")
-    print(" PR3T0R1AGENT - Surgical ASCII Banner Patcher v1.0")
+    print(" PR3T0R1AGENT - Banner Patcher v2")
     print("============================================================")
 
-    left = DEFAULT_LEFT
-    right = DEFAULT_RIGHT
-
-    # If custom ASCII file passed as argument
-    if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
-        with open(sys.argv[1], "r", encoding="utf-8") as f:
-            custom_lines = [l.rstrip("\r\n") for l in f.readlines() if l.strip()]
-        if custom_lines:
-            left = []
-            right = []
-            for l in custom_lines:
+    left, right = DEFAULT_LEFT, DEFAULT_RIGHT
+    if args and os.path.isfile(args[0]):
+        with open(args[0], "r", encoding="utf-8") as f:
+            custom = [l.rstrip("\r\n") for l in f.readlines() if l.strip()]
+        if custom:
+            left, right = [], []
+            for l in custom:
                 mid = len(l) // 2
                 left.append(l[:mid])
                 right.append(l[mid:])
-            print(f"[*] Loaded custom banner from {sys.argv[1]} ({len(custom_lines)} lines)")
+            print("[*] Banner propio: %s (%d líneas)" % (args[0], len(custom)))
 
     binaries = find_binaries()
     if not binaries:
-        print("[!] No OpenCode binary found in standard paths.")
-        if os.path.isfile("/tmp/opencode_check/opencode"):
-            os.makedirs(os.path.expanduser("~/.opencode/bin"), exist_ok=True)
-            shutil.copyfile("/tmp/opencode_check/opencode", os.path.expanduser("~/.opencode/bin/opencode"))
-            os.chmod(os.path.expanduser("~/.opencode/bin/opencode"), 0o755)
-            binaries = [os.path.expanduser("~/.opencode/bin/opencode")]
+        print("[ERROR] No encontré el binario de OpenCode. Corré primero ./scripts/install.sh")
+        return 1
 
-    if not binaries:
-        print("[ERROR] OpenCode binary not found. Run ./scripts/install.sh first.")
-        sys.exit(1)
-
+    rc = 0
     for b in binaries:
         try:
-            patch_binary(b, left, right)
+            rc |= patch_binary(b, left, right, diagnose=diagnose)
         except Exception as e:
-            print(f"[ERROR] Failed to patch {b}: {e}")
+            print("    [ERROR] %s: %s" % (b, e))
+            rc = 1
 
-    print("\n[✓] All patches completed successfully!")
+    if diagnose:
+        print("\n[i] Diagnóstico terminado (no se escribió nada).")
+    else:
+        print("\n[✓] Listo. Abrí el agente de nuevo para ver el banner.")
+    return rc
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

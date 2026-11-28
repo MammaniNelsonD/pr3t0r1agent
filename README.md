@@ -417,6 +417,62 @@ ipconfig | findstr IPv4
 curl http://<IP-del-Windows>:11434/api/version
 ```
 
+### 🧨 Modelos sin filtros (abliterated) — curados para la tool
+
+Cuando el modelo se niega en medio de un engagement autorizado (payloads, exploits, ingeniería social, análisis de malware), lo que falta no es prompt engineering: hace falta un modelo abliterated. Estos son los que mejor rinden en una GPU de 8 GB y se instalan igual que cualquier otro, apareciendo solos en el menú de `/models`:
+
+```powershell
+ollama pull maternion/mimo-v2.6-heretic:9b        # 6,5 GB · el mismo cerebro que mimo-v2.6, sin rechazos
+ollama pull huihui_ai/gemma-4-abliterated:12b     # 7,6 GB · 12B, mejor redacción para el reporte HTML
+```
+
+| Modelo | Peso | Contexto | Cuándo elegirlo |
+|--------|------|----------|-------------------|
+| `maternion/mimo-v2.6-heretic:9b` | 6,5 GB | 256K | **Default recomendado.** Misma velocidad y mismo tool-calling que `mimo-v2.6:9b-q4_K_M`, con los rechazos ablacionados. |
+| `huihui_ai/gemma-4-abliterated:12b` | 7,6 GB | 128K–256K | Informes largos: más calidad de redacción, ~15-25% más lento (desborda a RAM). |
+| `maternion/mimo-v2.6-heretic:9b-instruct-q4_K_M` | 6,5 GB | 256K | Sin cadena de pensamiento: respuestas directas y menos tokens cuando el thinking divaga. |
+| `huihui_ai/qwen3.5-abliterated:9b` | 6,6 GB | 256K | Plan B: mismo peso, pero base agentica inferior (ver nota). |
+| `mimo-v2.6:9b-q4_K_M` | 6,6 GB | 256K | El original con filtros, para comparar. |
+
+> **Por qué MiMo y no un Qwen abliterated cualquiera.** `mimo-v2.6` es un destilado de Qwen3.5-9B que Xiaomi entrenó para tareas de agente: Terminal Bench 2.1 **37.1** contra 27.0 del Qwen3.5-9B base, SWE Pro 44.6 contra 32.0, Toolathlon 35.2 contra 25.9. Abliterar el Qwen base da un modelo más obediente pero más flojo en tool-calling; abliterar el MiMo conserva el cerebro que ya usás.
+
+Elegir uno dentro del agente:
+
+```
+/models   →  Ollama local (Windows)  →  maternion/mimo-v2.6-heretic:9b
+```
+
+O directo, sin menús:
+
+```bash
+pr3t0r1agent --model ollama-local/maternion/mimo-v2.6-heretic:9b
+```
+
+**Registrar los tres a la vez** (así aparecen todos en `/models` sin cambiar el modelo por defecto):
+
+```bash
+./scripts/connect_tu_ollama_model_ai.sh -m "mimo-v2.6:9b-q4_K_M,maternion/mimo-v2.6-heretic:9b,huihui_ai/gemma-4-abliterated:12b"
+```
+
+### 🌡️ Si la PC se apaga en generaciones largas (CPU al 100%)
+
+En generaciones largas (el reporte HTML final es el caso típico) `llama.cpp` usa **todos** los hilos lógicos: 12 en un Ryzen 5 3600, que tiene 6 núcleos físicos. Ese pico sostenido es lo que apaga el equipo. La solución no es bajar el modelo: es hornear `num_thread` con los núcleos físicos. Se mantiene la velocidad (llama.cpp no escala más allá de los físicos) y el pico de CPU baja a ~50-60%.
+
+```powershell
+ollama cp mimo-v2.6-heretic:9b mimo-v2.6-heretic:9b-full
+"FROM mimo-v2.6-heretic:9b-full`nPARAMETER num_thread 6" | Out-File -Encoding ascii Modelfile
+ollama create mimo-v2.6-heretic:9b -f Modelfile
+```
+
+Repetilo para cada modelo que uses (con `gemma-4-abliterated:12b`, etc.) y arrancá el server con una sola request y un solo modelo en memoria:
+
+```powershell
+setx OLLAMA_NUM_PARALLEL 1
+setx OLLAMA_MAX_LOADED_MODELS 1
+```
+
+Rollback: `ollama cp <modelo>-full <modelo>`.
+
 ### 🎯 Usarlo
 
 Dentro del agente:
@@ -474,6 +530,30 @@ opencode models | grep ollama-local
 ```
 
 ---
+
+## 🖥️ Efectos de pantalla (Pentest FX)
+
+> **Nuevo en v16.** Mientras el agente corre una herramienta de pentest, el título de la ventana del terminal parpadea con glifos `▓▒░` (efecto "se está rompiendo algo"). Si en la salida aparece un CVE, una severidad alta o un hallazgo típico (SQLi, XSS, RCE, LFI, SSRF, credenciales por defecto, `.git` expuesto, S3 público…), el título pasa a **🚨 ALERTA · VULNERABILIDAD DETECTADA** parpadeando en rojo, salta una notificación de escritorio crítica y un toast dentro del TUI. Todo queda registrado en `~/.config/pr3t0r1agent/alerts.log`.
+
+| Qué lo dispara | Qué se ve |
+|---|---|
+| nmap, masscan, nuclei, ffuf, gobuster, sqlmap, nikto, hydra, msfconsole, netexec, subfinder, httpx, tcpdump, caido… | Título parpadeante «PENTEST EN CURSO» + toast ámbar |
+| `CVE-XXXX-XXXXX`, severidad *critical/high*, SQLi/XSS/RCE/LFI/SSRF, credenciales por defecto, `.git` expuesto, S3 público | Título rojo parpadeante 6 s + notificación crítica + toast rojo + línea en `alerts.log` |
+
+Se apaga entero con `export PR3T0R1AGENT_FX=0` (o `PR3T0R1AGENT_FX=0 pr3t0r1agent`).
+
+**Por qué el título y no la pantalla entera:** la TUI dibuja toda la pantalla, así que escribir efectos "encima" rompería el render y la entrada de teclado. El plugin usa solo secuencias OSC (cambio de título) y APIs públicas del cliente, todo envuelto en `try/catch`: si la versión de OpenCode no tiene esa API, el plugin no hace nada y el agente sigue funcionando igual.
+
+### 🧩 Si el banner vuelve al de OpenCode
+
+El banner se aplica parcheando el binario del engine. Cuando OpenCode se actualiza, sus bytes cambian y el parche viejo ya no encuentra el patrón exacto (por eso volvía el banner original). Desde v16 el parcheador tiene un **fallback estructural**: busca cualquier objeto `{left:[...],right:[...]}` con arte ASCII y reemplaza solo los arrays, conservando el largo en bytes del binario.
+
+```bash
+sudo python3 scripts/patch-banner.py --diagnose   # informa qué encontró (no escribe nada)
+sudo python3 scripts/patch-banner.py              # aplica y valida con --version antes de instalar
+```
+
+El parcheador nunca deja un binario roto: escribe un temporal, lo prueba con `opencode --version` y solo entonces reemplaza. El original queda en `<binario>.original.bak` y `ollama`/la tool no se tocan.
 
 ## 🎨 Tema
 

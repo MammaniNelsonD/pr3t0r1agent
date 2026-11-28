@@ -67,7 +67,13 @@ export PATH="$(dirname "$OPENCODE_BIN"):$PATH"
 
 # ---- Asegurar Branding Quirúrgico PR3T0R1Agent ----
 if [ -f "$PROJECT_DIR/scripts/patch-banner.py" ]; then
-    python3 "$PROJECT_DIR/scripts/patch-banner.py" >/dev/null 2>&1 || true
+    BANNER_LOG="$HOME/.config/pr3t0r1agent/banner.log"
+    mkdir -p "$HOME/.config/pr3t0r1agent" 2>/dev/null || BANNER_LOG=/dev/null
+    if [ -f "$PROJECT_DIR/banner.txt" ]; then
+        python3 "$PROJECT_DIR/scripts/patch-banner.py" "$PROJECT_DIR/banner.txt" >>"$BANNER_LOG" 2>&1 || true
+    else
+        python3 "$PROJECT_DIR/scripts/patch-banner.py" >>"$BANNER_LOG" 2>&1 || true
+    fi
 fi
 
 # ---- Test REAL de OmniRoute ----
