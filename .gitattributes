@@ -1,0 +1,6 @@
+# El proyecto corre en Linux (Kali): los scripts con CRLF rompen el shebang
+# (bad interpreter: /bin/bash^M) y los `set -u`/`case`.
+*.sh      text eol=lf
+*.py      text eol=lf
+*.js      text eol=lf
+scripts/* text eol=lf
