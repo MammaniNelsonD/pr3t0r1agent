@@ -38,7 +38,7 @@ find_project() {
     fi
     
     # Método 3: Buscar en ubicaciones comunes
-    for dir in "/root/opencode-project" "/home/*/opencode-project" "$HOME/opencode-project" "/opt/pr3t0r1agent" "/root/pr3t0r1agent"; do
+    for dir in "/root/opencode-project" "/home/*/opencode-project" "/home/*/Downloads/opencode-project" "$HOME/opencode-project" "/opt/pr3t0r1agent" "/root/pr3t0r1agent"; do
         for d in $dir; do
             if [ -f "$d/AGENTS.md" ] && [ -f "$d/opencode.json" ]; then
                 echo "$d"
@@ -49,9 +49,9 @@ find_project() {
     
     # Método 4: Buscar por nombre
     local found
-    found=$(find / -maxdepth 4 -name "AGENTS.md" -path "*/opencode-project/*" 2>/dev/null | head -1)
+    found=$(find / -maxdepth 5 -name "AGENTS.md" -path "*/opencode-project/*" 2>/dev/null | head -1)
     if [ -n "$found" ]; then
-        echo "$(dirname "$(dirname "$(dirname "$(dirname "$found")")")")"
+        echo "$(dirname "$found")"
         return 0
     fi
     
@@ -205,7 +205,13 @@ main() {
 
     # Asegurar Branding Quirúrgico PR3T0R1Agent
     if [ -f "$PROJECT_DIR/scripts/patch-banner.py" ]; then
-        python3 "$PROJECT_DIR/scripts/patch-banner.py" >/dev/null 2>&1 || true
+        BANNER_LOG="$HOME/.config/pr3t0r1agent/banner.log"
+        mkdir -p "$HOME/.config/pr3t0r1agent" 2>/dev/null || BANNER_LOG=/dev/null
+        if [ -f "$PROJECT_DIR/banner.txt" ]; then
+            python3 "$PROJECT_DIR/scripts/patch-banner.py" "$PROJECT_DIR/banner.txt" >>"$BANNER_LOG" 2>&1 || true
+        else
+            python3 "$PROJECT_DIR/scripts/patch-banner.py" >>"$BANNER_LOG" 2>&1 || true
+        fi
     fi
     
     echo -e "  ${GREEN}✓${NC} Skills: $(find "$PROJECT_DIR/skills/skills" -name "SKILL.md" 2>/dev/null | wc -l) cybersecurity skills"
