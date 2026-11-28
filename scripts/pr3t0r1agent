@@ -1,0 +1,256 @@
+#!/bin/bash
+# ============================================================
+#  PR3T0R1AGENT - by P4IM0N
+#  Security Research Lab Platform
+#  Powered by OpenCode AI Engine + OmniRoute Gateway
+# ============================================================
+
+# Colores
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+MAGENTA='\033[0;35m'
+WHITE='\033[1;37m'
+DIM='\033[2m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+OMNIROUTE_PORT=20128
+OMNIROUTE_URL="http://localhost:${OMNIROUTE_PORT}"
+
+# Auto-descubrir directorio del proyecto
+find_project() {
+    # Método 1: Variable de entorno
+    if [ -n "$PR3T0R1AGENT_DIR" ] && [ -f "$PR3T0R1AGENT_DIR/AGENTS.md" ]; then
+        echo "$PR3T0R1AGENT_DIR"
+        return 0
+    fi
+    
+    # Método 2: Desde el script actual
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local project_dir
+    project_dir="$(dirname "$script_dir")"
+    if [ -f "$project_dir/AGENTS.md" ]; then
+        echo "$project_dir"
+        return 0
+    fi
+    
+    # Método 3: Buscar en ubicaciones comunes
+    for dir in "/root/opencode-project" "/home/*/opencode-project" "$HOME/opencode-project" "/opt/pr3t0r1agent" "/root/pr3t0r1agent"; do
+        for d in $dir; do
+            if [ -f "$d/AGENTS.md" ] && [ -f "$d/opencode.json" ]; then
+                echo "$d"
+                return 0
+            fi
+        done
+    done
+    
+    # Método 4: Buscar por nombre
+    local found
+    found=$(find / -maxdepth 4 -name "AGENTS.md" -path "*/opencode-project/*" 2>/dev/null | head -1)
+    if [ -n "$found" ]; then
+        echo "$(dirname "$(dirname "$(dirname "$(dirname "$found")")")")"
+        return 0
+    fi
+    
+    # Último recurso
+    if [ -f "$(pwd)/AGENTS.md" ]; then
+        echo "$(pwd)"
+        return 0
+    fi
+    
+    echo ""
+    return 1
+}
+
+# Banner personalizado
+show_banner() {
+    clear
+    echo -e "${GREEN}"
+    cat << 'BANNER'
+
+████  ████  ████  █████  ███  ████    █    ███   ███  █████ █   █ █████ 
+█   █ █   █     █   █   █   █ █   █  ██   █   █ █     █     ██  █   █   
+████  ████   ███    █   █   █ ████    █   █████ █  ██ ████  █ █ █   █   
+█     █  █      █   █   █   █ █  █    █   █   █ █   █ █     █  ██   █   
+█     █   █ ████    █    ███  █   █  ███  █   █  ███  █████ █   █   █   
+*****************************Opencode Custom Pentesting - By P4IM0N ****  
+
+BANNER
+    echo -e "${CYAN}  by P4IM0N · Security Research Lab Platform${NC}"
+    echo ""
+}
+
+# Buscar OpenCode
+find_opencode() {
+    if command -v opencode &> /dev/null; then
+        OPENCODE_BIN=$(command -v opencode)
+        return 0
+    fi
+    
+    for bin in "$HOME/.opencode/bin/opencode" "/root/.opencode/bin/opencode" "/usr/local/bin/opencode"; do
+        if [ -f "$bin" ]; then
+            OPENCODE_BIN="$bin"
+            return 0
+        fi
+    done
+    
+    return 1
+}
+
+# Test REAL de OmniRoute usando /v1/chat/completions
+# IMPORTANTE: /v1/models SIEMPRE requiere auth aunque REQUIRE_API_KEY=false
+# pero /v1/chat/completions SÍ funciona sin auth
+test_omniroute_alive() {
+    local response
+    response=$(curl -s --max-time 15 "${OMNIROUTE_URL}/v1/chat/completions" \
+        -H "Content-Type: application/json" \
+        -d '{"model":"auto","messages":[{"role":"user","content":"ping"}],"max_tokens":3}' 2>/dev/null)
+    echo "$response" | grep -q '"choices"' 2>/dev/null
+}
+
+# Intentar iniciar OmniRoute si no está corriendo
+try_start_omniroute() {
+    OMNI_ACTIVE=false
+
+    # Docker mode
+    if command -v docker &> /dev/null && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^omniroute$'; then
+        if ! docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^omniroute$'; then
+            echo -e "${YELLOW}[*] Iniciando OmniRoute Docker...${NC}"
+            docker start omniroute 2>/dev/null
+            sleep 10
+        fi
+        # Test REAL con chat completions (no /v1/models)
+        if test_omniroute_alive; then
+            OMNI_ACTIVE=true
+        fi
+    # npm mode
+    elif command -v omniroute &> /dev/null; then
+        if test_omniroute_alive; then
+            OMNI_ACTIVE=true
+        else
+            echo -e "${YELLOW}[*] Iniciando OmniRoute AI Gateway...${NC}"
+            nohup omniroute > /tmp/omniroute.log 2>&1 &
+            for i in $(seq 1 30); do
+                if test_omniroute_alive; then
+                    OMNI_ACTIVE=true
+                    break
+                fi
+                sleep 2
+            done
+        fi
+    fi
+}
+
+# Mostrar panel de estado
+show_status_panel() {
+    echo -e "${CYAN}╔══════════════════════════════════════════════════════════════╗${NC}"
+    
+    if [ "$OMNI_ACTIVE" = true ]; then
+        MODEL_USED=$(curl -s --max-time 15 "${OMNIROUTE_URL}/v1/chat/completions" \
+            -H "Content-Type: application/json" \
+            -d '{"model":"auto","messages":[{"role":"user","content":"ping"}],"max_tokens":3}' 2>/dev/null | \
+            python3 -c "import sys,json; print(json.load(sys.stdin).get('model','auto'))" 2>/dev/null)
+        
+        echo -e "${CYAN}║${NC}  ${GREEN}${BOLD}🌐 OmniRoute: ● ACTIVE${NC}  │  🎯 ${GREEN}${BOLD}${MODEL_USED:-auto}${NC}  │  🛡️ 818 Skills  │  🧪 CTF Lab  ${CYAN}║${NC}"
+    else
+        echo -e "${CYAN}║${NC}  ${YELLOW}${BOLD}🌐 OmniRoute: ○ STANDBY${NC}  │  🧠 Zen Free Models  │  🛡️ 818 Skills  │  🧪 CTF Lab  ${CYAN}║${NC}"
+    fi
+    
+    echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
+    echo ""
+}
+
+# Main
+main() {
+    show_banner
+    
+    if ! find_opencode; then
+        echo -e "${RED}[ERROR] OpenCode no encontrado.${NC}"
+        echo -e "${YELLOW}Ejecuta: ./scripts/install.sh${NC}"
+        exit 1
+    fi
+    
+    export PATH="$(dirname "$OPENCODE_BIN"):$PATH"
+    
+    # Descubrir directorio del proyecto
+    PROJECT_DIR="$(find_project)"
+    
+    if [ -z "$PROJECT_DIR" ]; then
+        echo -e "${RED}[ERROR] No se encontró el directorio del proyecto.${NC}"
+        echo -e "${YELLOW}Ejecuta desde el directorio del proyecto o configura PR3T0R1AGENT_DIR${NC}"
+        exit 1
+    fi
+    
+    echo -e "  ${GREEN}✓${NC} Engine: OpenCode $(opencode --version 2>/dev/null || echo 'N/A')"
+    echo -e "  ${GREEN}✓${NC} Proyecto: $PROJECT_DIR"
+    
+    # Intentar iniciar OmniRoute
+    try_start_omniroute
+    
+    # RESOLVER CONFIGURACIÓN DINÁMICA
+    if [ -f "$PROJECT_DIR/scripts/resolve-config.sh" ]; then
+        echo ""
+        bash "$PROJECT_DIR/scripts/resolve-config.sh"
+    fi
+    
+    # Sincronizar temas
+    OPENCODE_THEMES_DIR="$HOME/.config/opencode/themes"
+    mkdir -p "$OPENCODE_THEMES_DIR" 2>/dev/null
+    if [ -d "$PROJECT_DIR/.opencode/themes" ]; then
+        cp -u "$PROJECT_DIR/.opencode/themes/"*.json "$OPENCODE_THEMES_DIR/" 2>/dev/null
+    fi
+
+    # Asegurar Branding Quirúrgico PR3T0R1Agent
+    if [ -f "$PROJECT_DIR/scripts/patch-banner.py" ]; then
+        python3 "$PROJECT_DIR/scripts/patch-banner.py" >/dev/null 2>&1 || true
+    fi
+    
+    echo -e "  ${GREEN}✓${NC} Skills: $(find "$PROJECT_DIR/skills/skills" -name "SKILL.md" 2>/dev/null | wc -l) cybersecurity skills"
+    echo -e "  ${GREEN}✓${NC} Mode: CTF Lab - Pentesting Autonomo"
+    echo ""
+    
+    # Panel de estado visual
+    show_status_panel
+    
+    # Modelos disponibles
+    if [ "$OMNI_ACTIVE" = true ]; then
+        echo -e "  ${BOLD}Modelos OmniRoute:${NC}"
+        echo -e "    🎯 ${GREEN}auto${NC}          → Smart routing (default)"
+        echo -e "    💻 auto/coding  → Code quality"
+        echo -e "    ⚡ auto/fast    → Low latency"
+        echo -e "    💰 auto/cheap   → Budget mode"
+        echo -e "    🆓 auto/free    → Free only"
+        echo -e "    ⭐ auto/best-free → Best free"
+        echo -e "    ${DIM}Cambiar: /model <modelo>${NC}"
+    else
+        echo -e "  ${BOLD}Modelos Zen Free (OmniRoute standby):${NC}"
+        echo -e "    🧠 MiMo-V2.5 Free · Big Pickle · Hy3 Free"
+        echo -e "    🧠 Nemotron Ultra · Nemotron Lightning · GLM-5"
+        echo -e "    ${DIM}Para activar OmniRoute: ./scripts/omniroute-setup.sh start${NC}"
+    fi
+    echo ""
+    
+    echo -e "${CYAN}═══════════════════════════════════════════════════════════════${NC}"
+    echo -e "${CYAN}  Iniciando PR3T0R1AGENT...${NC}"
+    if [ "$OMNI_ACTIVE" = true ]; then
+        echo -e "${GREEN}  OmniRoute: ACTIVE → modelo auto (smart routing habilitado)${NC}"
+    else
+        echo -e "${YELLOW}  OmniRoute: STANDBY → usando Zen Free models directamente${NC}"
+    fi
+    echo -e "${CYAN}  Comandos: /models · /theme · @pentester · @forense · @hunt${NC}"
+    echo -e "${CYAN}═══════════════════════════════════════════════════════════════${NC}"
+    echo ""
+    
+    cd "$PROJECT_DIR"
+    
+    if [ $# -gt 0 ]; then
+        exec opencode "$@"
+    else
+        exec opencode
+    fi
+}
+
+main "$@"

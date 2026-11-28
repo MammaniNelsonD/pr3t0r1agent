@@ -1,0 +1,43 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "opencode/mimo-v2.5-free",
+  "small_model": "opencode/mimo-v2.5-free",
+  "autoCompact": true,
+  "shell": "/bin/bash",
+  "provider": {
+    "omniroute": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OmniRoute Gateway (standby)",
+      "options": {
+        "baseURL": "http://localhost:20128/v1",
+        "apiKey": ""
+      },
+      "models": {
+        "auto": {
+          "name": "Auto-Combo Smart Router (351 providers, 90+ free)"
+        },
+        "auto/coding": {
+          "name": "Auto-Combo Coding (quality-first for code)"
+        },
+        "auto/fast": {
+          "name": "Auto-Combo Fast (lowest latency)"
+        },
+        "auto/cheap": {
+          "name": "Auto-Combo Cheap (cheapest per token)"
+        },
+        "auto/smart": {
+          "name": "Auto-Combo Smart (quality + exploration)"
+        },
+        "auto/free": {
+          "name": "Auto-Combo Free (only free providers)"
+        },
+        "auto/best-free": {
+          "name": "Auto-Combo Best Free (best among free)"
+        },
+        "auto/offline": {
+          "name": "Auto-Combo Offline (most quota headroom)"
+        }
+      }
+    }
+  }
+}
