@@ -123,18 +123,32 @@ def find_array_end(buf, start):
     return -1
 
 
-def build_array(lines):
-    """Serializa `lines` como array JS (bytes UTF-8)."""
-    return json.dumps(lines, ensure_ascii=True).encode("utf-8")
+def build_array(lines, target_len):
+    """Serializa `lines` como array JS y lo rellena a exactamente target_len.
+
+    El tamaño NO puede cambiar: el binario es un ejecutable standalone de Bun y
+    si el blob embebido cambia de largo, Bun pierde la app y muestra su propio
+    help (eso fue lo que paso al aplicar el banner sin rellenar).
+    """
+    base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
+    if len(base) > target_len:
+        return None
+    extra = target_len - len(base)
+    if extra:
+        n = len(lines)
+        per, rem = divmod(extra, n)
+        lines = [l + " " * (per + (1 if i < rem else 0)) for i, l in enumerate(lines)]
+        base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
+    return base if len(base) == target_len else None
 
 
 def patch_structural(data, left_lines, right_lines, report):
     """Fallback: busca {left:[...],right:[...]} y reemplaza el contenido.
 
-    Se reemplaza el array tal cual, sin partirlo ni rellenarlo: el binario
-    cambia de tamaño y los offsets posteriores se ajustan aca mismo. Antes se
-    recortaba a la mitad (banner cortado en dos columnas) y se escribian las
-    "X" literales, que era justo lo que se veia en pantalla.
+    Se reemplaza el contenido manteniendo el largo exacto de cada array: el
+    binario es un standalone de Bun y cambiar su tamaño lo deja sin app (Bun
+    imprime su help). Si el banner no entra entero, se parte en dos columnas.
+    Antes ademas se escribian las "X" literales, que era lo que se veia.
     """
     patched = 0
     cursor = 0
@@ -169,21 +183,32 @@ def patch_structural(data, left_lines, right_lines, report):
             )
             continue
 
-        new_left = build_array(left_lines)
+        new_left = build_array(left_lines, old_left)
         # Columna derecha vacia, misma cantidad de lineas para no tocar la altura
-        new_right = build_array([""] * len(left_lines))
+        new_right = build_array([""] * len(left_lines), old_right)
+        modo = "completo"
+        if new_left is None or new_right is None:
+            # No entra entero: partir el arte en dos columnas
+            halves_l = [l[:(len(l) + 1) // 2] for l in left_lines]
+            halves_r = [l[(len(l) + 1) // 2:] for l in left_lines]
+            new_left = build_array(halves_l, old_left)
+            new_right = build_array(halves_r, old_right)
+            modo = "partido"
+        if new_left is None or new_right is None:
+            report.append(
+                "    [!] objeto en offset %d: no entra el banner (%d bytes libres)"
+                % (pos, old_left)
+            )
+            continue
 
         data[open_br:end_left] = new_left
-        shift = len(new_left) - old_left
-        open_right += shift
-        end_right += shift
         data[open_right:end_right] = new_right
 
         patched += 1
         cursor = open_right + len(new_right)
         report.append(
-            "    [✓] banner aplicado en offset %d (izq %d→%d bytes, der %d→%d)"
-            % (pos, old_left, len(new_left), old_right, len(new_right))
+            "    [✓] banner %s en offset %d (izq %d→%d, der %d→%d)"
+            % (modo, pos, old_left, len(new_left), old_right, len(new_right))
         )
 
     return patched
@@ -208,6 +233,7 @@ def patch_binary(binary_path, left_lines, right_lines, diagnose=False):
 
     with open(source, "rb") as f:
         data = bytearray(f.read())
+    src_len = len(data)
 
     found = {
         "T1 (logo CLI)": data.find(T1_PATTERN) != -1,
@@ -268,15 +294,24 @@ def patch_binary(binary_path, left_lines, right_lines, diagnose=False):
         print("    [i] nada que parchear (¿ya está aplicado?)")
 
     # ---- 3) validar antes de instalar ----------------------------------
+    if len(data) != src_len:
+        print("    [ERROR] el parche cambió el tamaño del binario (%d -> %d)"
+              % (src_len, len(data)))
+        print("    [i] es un standalone de Bun: si cambia de largo pierde la app")
+        print("    [i] no se escribió nada, el binario quedó como estaba")
+        return 1
+
     temp = binary_path + ".tmp_patched"
     with open(temp, "wb") as f:
         f.write(data)
     os.chmod(temp, 0o755)
     res = subprocess.run([temp, "--version"], capture_output=True, text=True)
-    if res.returncode != 0:
+    salida = (res.stdout or "").strip()
+    # Un binario roto sigue saliendo con 0 y responde como Bun: eso no es OpenCode
+    if res.returncode != 0 or not salida or "bun" in salida.lower():
         os.remove(temp)
-        print("    [ERROR] el binario parcheado no arranca (código %d): %s"
-              % (res.returncode, (res.stderr or "").strip()[:200]))
+        print("    [ERROR] el binario parcheado no arranca OpenCode (código %d, salida: %s)"
+              % (res.returncode, (salida or (res.stderr or "").strip())[:120]))
         print("    [i] el binario original quedó intacto")
         return 1
 
