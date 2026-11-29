@@ -61,6 +61,9 @@ T4_PATTERN = b"WD={normal:[\"Fix a TODO in the codebase\",\"What is the tech sta
 
 PATCHED_MARK = b'.map(s=>s.replace(/X/g,"\\u2588")'
 
+# Debajo de esto el array no es el banner grande sino un logo/widget compacto
+MIN_ART_BYTES = 100
+
 
 def find_binaries():
     paths = [
@@ -154,12 +157,21 @@ def patch_structural(data, left_lines, right_lines, report):
         if end_right < 0:
             continue
 
+        old_left = end_left - open_br
+        old_right = end_right - open_right
+
+        # Los arrays chicos son otros widgets (logo compacto, placeholders):
+        # meterles un banner de 5 lineas romperia su layout.
+        if old_left < MIN_ART_BYTES:
+            report.append(
+                "    [i] objeto en offset %d ignorado (array de %d bytes, no es el banner)"
+                % (pos, old_left)
+            )
+            continue
+
         new_left = build_array(left_lines)
         # Columna derecha vacia, misma cantidad de lineas para no tocar la altura
         new_right = build_array([""] * len(left_lines))
-
-        old_left = end_left - open_br
-        old_right = end_right - open_right
 
         data[open_br:end_left] = new_left
         shift = len(new_left) - old_left
