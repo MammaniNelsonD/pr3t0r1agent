@@ -134,16 +134,24 @@ def build_left_array(lines_art):
     return (cuerpo + '.map(s=>s.replace(/X/g,"\\u2588"))').encode("utf-8")
 
 
-def build_blank_array(n_lines, total_len):
-    """Array de n lineas en blanco, rellenado a exactamente total_len bytes."""
-    base = json.dumps([""] * n_lines, ensure_ascii=False).encode("utf-8")
-    if len(base) > total_len:
-        return None
-    extra = total_len - len(base)
-    per, rem = divmod(extra, n_lines)
-    lines = [" " * (per + (1 if i < rem else 0)) for i in range(n_lines)]
-    base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
-    return base if len(base) == total_len else None
+def build_pair(lines_art, budget):
+    """Arma (izquierda, derecha) que suman exactamente `budget` bytes.
+
+    La derecha queda vacia (una linea por fila del arte, para no tocar la
+    altura) y los bytes que sobran van a un comentario /* ... */ pegado a la
+    izquierda: ocupa lugar en el archivo pero CERO ancho en pantalla, asi el
+    arte se centra por su ancho real y no queda corrido.
+    """
+    left = build_left_array(lines_art)
+    right = json.dumps([""] * len(lines_art), ensure_ascii=False).encode("utf-8")
+    pad = budget - len(left) - len(right)
+    if pad < 0:
+        return None, None, pad
+    if pad >= 4:
+        left += b"/*" + b" " * (pad - 4) + b"*/"
+    else:
+        left += b" " * pad
+    return left, right, pad
 
 
 def patch_structural(data, left_lines, right_lines, report):
@@ -151,8 +159,8 @@ def patch_structural(data, left_lines, right_lines, report):
 
     El binario es un standalone de Bun: el tamaño total no puede cambiar. Por
     eso se usa todo el presupuesto del objeto (izquierda + derecha): el banner
-    va en la izquierda con 'X' + .map (1 byte por bloque) y la derecha queda en
-    blanco, rellenada con espacios hasta sumar exactamente lo mismo.
+    va en la izquierda con 'X' + .map (1 byte por bloque) y lo que sobra se
+    rellena con un comentario, que no ocupa ancho y deja el arte centrado.
     """
     patched = 0
     cursor = 0
@@ -190,12 +198,11 @@ def patch_structural(data, left_lines, right_lines, report):
         budget = old_left + old_right
         size0 = len(data)
 
-        new_left = build_left_array(left_lines)
-        new_right = build_blank_array(len(left_lines), budget - len(new_left))
-        if new_right is None:
+        new_left, new_right, pad = build_pair(left_lines, budget)
+        if new_left is None:
             report.append(
                 "    [!] objeto en offset %d: no entra el banner (necesita %d, hay %d)"
-                % (pos, len(new_left) + 17, budget)
+                % (pos, budget - pad, budget)
             )
             continue
 
@@ -215,8 +222,8 @@ def patch_structural(data, left_lines, right_lines, report):
         patched += 1
         cursor = open_right + len(new_right)
         report.append(
-            "    [✓] banner aplicado en offset %d (izq %d, der %d, presupuesto %d)"
-            % (pos, len(new_left), len(new_right), budget)
+            "    [✓] banner aplicado en offset %d (izq %d, der %d, relleno %d, presupuesto %d)"
+            % (pos, len(new_left), len(new_right), pad, budget)
         )
 
     return patched
@@ -334,7 +341,7 @@ def main():
     diagnose = "--diagnose" in sys.argv
 
     print("============================================================")
-    print(" PR3T0R1AGENT - Banner Patcher v4")
+    print(" PR3T0R1AGENT - Banner Patcher v5")
     print("============================================================")
 
     left, right = DEFAULT_LEFT, DEFAULT_RIGHT

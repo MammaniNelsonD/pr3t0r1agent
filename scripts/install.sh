@@ -226,7 +226,11 @@ fi
 # Apply PR3T0R1Agent Surgical Branding
 if [ -f "$PROJECT_DIR/scripts/patch-banner.py" ]; then
     echo -e "    ${CYAN}[*] Applying PR3T0R1Agent surgical ASCII branding to engine...${NC}"
-    python3 "$PROJECT_DIR/scripts/patch-banner.py" >/dev/null 2>&1 || true
+    if [ -f "$PROJECT_DIR/banner.txt" ]; then
+        python3 "$PROJECT_DIR/scripts/patch-banner.py" "$PROJECT_DIR/banner.txt" 2>&1 | sed 's/^/    /'
+    else
+        python3 "$PROJECT_DIR/scripts/patch-banner.py" 2>&1 | sed 's/^/    /'
+    fi
     echo -e "    ${GREEN}[✓] PR3T0R1Agent branding applied (CLI Logo + TUI Chat + Resume Splash)${NC}"
 fi
 

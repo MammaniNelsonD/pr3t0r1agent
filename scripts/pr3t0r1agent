@@ -250,6 +250,14 @@ main() {
     echo -e "${CYAN}═══════════════════════════════════════════════════════════════${NC}"
     echo ""
     
+    # Título de la ventana/pestaña. El engine lo escribe al arrancar con su
+    # propio nombre, así que lo afirmamos antes y lo re-afirmamos después.
+    if [ -t 1 ]; then
+        printf '\033]0;pr3t0r1agent\007' >/dev/tty 2>/dev/null || true
+        ( sleep 2; printf '\033]0;pr3t0r1agent\007' >/dev/tty 2>/dev/null
+          sleep 5; printf '\033]0;pr3t0r1agent\007' >/dev/tty 2>/dev/null ) &
+    fi
+
     cd "$PROJECT_DIR"
     
     if [ $# -gt 0 ]; then
