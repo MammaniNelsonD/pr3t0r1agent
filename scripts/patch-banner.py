@@ -123,32 +123,36 @@ def find_array_end(buf, start):
     return -1
 
 
-def build_array(lines, target_len):
-    """Serializa `lines` como array JS y lo rellena a exactamente target_len.
+def build_left_array(lines_art):
+    """Arte con 'X' + .map(...): 1 byte por bloque en vez de 3.
 
-    El tamaño NO puede cambiar: el binario es un ejecutable standalone de Bun y
-    si el blob embebido cambia de largo, Bun pierde la app y muestra su propio
-    help (eso fue lo que paso al aplicar el banner sin rellenar).
+    El runtime lo convierte en el acto: ["XXXX"].map(s=>s.replace(/X/g,"\u2588"))
+    Con eso el banner de 71 columnas entra en menos de la mitad de bytes.
     """
-    base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
-    if len(base) > target_len:
+    x = [l.replace("\u2588", "X") for l in lines_art]
+    cuerpo = json.dumps(x, ensure_ascii=False)
+    return (cuerpo + '.map(s=>s.replace(/X/g,"\\u2588"))').encode("utf-8")
+
+
+def build_blank_array(n_lines, total_len):
+    """Array de n lineas en blanco, rellenado a exactamente total_len bytes."""
+    base = json.dumps([""] * n_lines, ensure_ascii=False).encode("utf-8")
+    if len(base) > total_len:
         return None
-    extra = target_len - len(base)
-    if extra:
-        n = len(lines)
-        per, rem = divmod(extra, n)
-        lines = [l + " " * (per + (1 if i < rem else 0)) for i, l in enumerate(lines)]
-        base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
-    return base if len(base) == target_len else None
+    extra = total_len - len(base)
+    per, rem = divmod(extra, n_lines)
+    lines = [" " * (per + (1 if i < rem else 0)) for i in range(n_lines)]
+    base = json.dumps(lines, ensure_ascii=False).encode("utf-8")
+    return base if len(base) == total_len else None
 
 
 def patch_structural(data, left_lines, right_lines, report):
     """Fallback: busca {left:[...],right:[...]} y reemplaza el contenido.
 
-    Se reemplaza el contenido manteniendo el largo exacto de cada array: el
-    binario es un standalone de Bun y cambiar su tamaño lo deja sin app (Bun
-    imprime su help). Si el banner no entra entero, se parte en dos columnas.
-    Antes ademas se escribian las "X" literales, que era lo que se veia.
+    El binario es un standalone de Bun: el tamaño total no puede cambiar. Por
+    eso se usa todo el presupuesto del objeto (izquierda + derecha): el banner
+    va en la izquierda con 'X' + .map (1 byte por bloque) y la derecha queda en
+    blanco, rellenada con espacios hasta sumar exactamente lo mismo.
     """
     patched = 0
     cursor = 0
@@ -183,32 +187,36 @@ def patch_structural(data, left_lines, right_lines, report):
             )
             continue
 
-        new_left = build_array(left_lines, old_left)
-        # Columna derecha vacia, misma cantidad de lineas para no tocar la altura
-        new_right = build_array([""] * len(left_lines), old_right)
-        modo = "completo"
-        if new_left is None or new_right is None:
-            # No entra entero: partir el arte en dos columnas
-            halves_l = [l[:(len(l) + 1) // 2] for l in left_lines]
-            halves_r = [l[(len(l) + 1) // 2:] for l in left_lines]
-            new_left = build_array(halves_l, old_left)
-            new_right = build_array(halves_r, old_right)
-            modo = "partido"
-        if new_left is None or new_right is None:
+        budget = old_left + old_right
+        size0 = len(data)
+
+        new_left = build_left_array(left_lines)
+        new_right = build_blank_array(len(left_lines), budget - len(new_left))
+        if new_right is None:
             report.append(
-                "    [!] objeto en offset %d: no entra el banner (%d bytes libres)"
-                % (pos, old_left)
+                "    [!] objeto en offset %d: no entra el banner (necesita %d, hay %d)"
+                % (pos, len(new_left) + 17, budget)
             )
             continue
 
+        # La derecha se corre lo que creció la izquierda
+        delta = len(new_left) - old_left
+        open_right += delta
+        end_right += delta
+
         data[open_br:end_left] = new_left
         data[open_right:end_right] = new_right
+        if len(data) != size0:
+            report.append(
+                "    [ERROR] offset %d: el parche cambió el tamaño del binario" % pos
+            )
+            return patched
 
         patched += 1
         cursor = open_right + len(new_right)
         report.append(
-            "    [✓] banner %s en offset %d (izq %d→%d, der %d→%d)"
-            % (modo, pos, old_left, len(new_left), old_right, len(new_right))
+            "    [✓] banner aplicado en offset %d (izq %d, der %d, presupuesto %d)"
+            % (pos, len(new_left), len(new_right), budget)
         )
 
     return patched
@@ -326,7 +334,7 @@ def main():
     diagnose = "--diagnose" in sys.argv
 
     print("============================================================")
-    print(" PR3T0R1AGENT - Banner Patcher v3")
+    print(" PR3T0R1AGENT - Banner Patcher v4")
     print("============================================================")
 
     left, right = DEFAULT_LEFT, DEFAULT_RIGHT
