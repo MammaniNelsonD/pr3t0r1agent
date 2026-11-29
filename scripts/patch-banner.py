@@ -17,8 +17,8 @@ NOVEDAD v2 (por que el banner volvio al de OpenCode):
   hacia "pattern not found" -> se quedaba el banner original.
   Ahora, si el patron exacto no aparece, hay un FALLBACK ESTRUCTURAL que
   busca cualquier objeto {left:[...],right:[...]} con arte ASCII dentro del
-  binario y reemplaza SOLO el contenido de los arrays, conservando el largo
-  en bytes para no correr offsets (rellena con espacios, que no se ven).
+  binario y reemplaza SOLO el contenido de los arrays por el banner completo
+  (sin partirlo: la columna derecha queda vacia y los offsets se recalculan).
 
 Uso:
   sudo python3 scripts/patch-banner.py                # parchear
@@ -120,21 +120,19 @@ def find_array_end(buf, start):
     return -1
 
 
-def build_array(lines, target_len):
-    """Serializa `lines` como array JS y lo rellena a exactamente target_len bytes."""
-    base = json.dumps(lines, ensure_ascii=True).encode("utf-8")
-    if len(base) > target_len:
-        return None
-    pad = target_len - len(base)
-    if pad:
-        padded = list(lines)
-        padded[-1] = padded[-1] + (" " * pad)
-        base = json.dumps(padded, ensure_ascii=True).encode("utf-8")
-    return base if len(base) == target_len else None
+def build_array(lines):
+    """Serializa `lines` como array JS (bytes UTF-8)."""
+    return json.dumps(lines, ensure_ascii=True).encode("utf-8")
 
 
 def patch_structural(data, left_lines, right_lines, report):
-    """Fallback: busca {left:[...],right:[...]} y reemplaza solo los arrays."""
+    """Fallback: busca {left:[...],right:[...]} y reemplaza el contenido.
+
+    Se reemplaza el array tal cual, sin partirlo ni rellenarlo: el binario
+    cambia de tamaño y los offsets posteriores se ajustan aca mismo. Antes se
+    recortaba a la mitad (banner cortado en dos columnas) y se escribian las
+    "X" literales, que era justo lo que se veia en pantalla.
+    """
     patched = 0
     cursor = 0
     marker = b'left:['
@@ -156,26 +154,25 @@ def patch_structural(data, left_lines, right_lines, report):
         if end_right < 0:
             continue
 
-        left_len = end_left - open_br
-        right_len = end_right - open_right
-        new_left = build_array(left_lines, left_len)
-        new_right = build_array(right_lines, right_len)
-        if new_left is None or new_right is None:
-            report.append(
-                "    [!] objeto en offset %d no entra el banner (izq %d/%d, der %d/%d bytes)"
-                % (pos, len(json.dumps(left_lines, ensure_ascii=True).encode()), left_len,
-                   len(json.dumps(right_lines, ensure_ascii=True).encode()), right_len)
-            )
-            continue
+        new_left = build_array(left_lines)
+        # Columna derecha vacia, misma cantidad de lineas para no tocar la altura
+        new_right = build_array([""] * len(left_lines))
+
+        old_left = end_left - open_br
+        old_right = end_right - open_right
 
         data[open_br:end_left] = new_left
-        shift = len(new_left) - left_len
+        shift = len(new_left) - old_left
         open_right += shift
         end_right += shift
         data[open_right:end_right] = new_right
+
         patched += 1
-        cursor = end_right
-        report.append("    [✓] fallback estructural: banner reemplazado en offset %d" % pos)
+        cursor = open_right + len(new_right)
+        report.append(
+            "    [✓] banner aplicado en offset %d (izq %d→%d bytes, der %d→%d)"
+            % (pos, old_left, len(new_left), old_right, len(new_right))
+        )
 
     return patched
 
@@ -249,7 +246,7 @@ def patch_binary(binary_path, left_lines, right_lines, diagnose=False):
     # ---- 2) fallback estructural para T2/T3 ----------------------------
     report = []
     if not ok2 or not ok3:
-        n = patch_structural(data, left_x, right_x, report)
+        n = patch_structural(data, left_lines, right_lines, report)
         for line in report:
             print(line)
         if n == 0:
@@ -282,7 +279,7 @@ def main():
     diagnose = "--diagnose" in sys.argv
 
     print("============================================================")
-    print(" PR3T0R1AGENT - Banner Patcher v2")
+    print(" PR3T0R1AGENT - Banner Patcher v3")
     print("============================================================")
 
     left, right = DEFAULT_LEFT, DEFAULT_RIGHT
@@ -290,12 +287,10 @@ def main():
         with open(args[0], "r", encoding="utf-8") as f:
             custom = [l.rstrip("\r\n") for l in f.readlines() if l.strip()]
         if custom:
-            left, right = [], []
-            for l in custom:
-                mid = len(l) // 2
-                left.append(l[:mid])
-                right.append(l[mid:])
-            print("[*] Banner propio: %s (%d líneas)" % (args[0], len(custom)))
+            left = [l.rstrip() for l in custom]
+            right = [""] * len(left)
+            print("[*] Banner propio: %s (%d líneas, %d columnas)"
+                  % (args[0], len(left), max(len(l) for l in left)))
 
     binaries = find_binaries()
     if not binaries:
